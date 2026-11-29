@@ -257,9 +257,11 @@
 
 <script>
   // Badge status check: the QR code links to ?b=<token>.
-  // The status comes from the repat.info server and never includes names or photos.
+  // The status is read from the repat.info database (public, read-only record without names or photos).
+  // A badge past its expiry date is always shown as NOT VALID.
   (function () {
-    var API = "https://repat-neu.ai.studio/api/public/badge-status/";
+    var API = "https://firestore.googleapis.com/v1/projects/gen-lang-client-0254243791/databases/ai-studio-0bf47da5-eb01-45ff-9587-36e083304751/documents/badgeStatus/";
+    var KEY = "AIzaSyDDphA0INxKOizTtNojC_BjUhA6xnDK_OA";
     var box = document.getElementById("status");
     function show(kind, title, detail) {
       box.className = "status show " + kind;
@@ -267,6 +269,8 @@
       var t = document.createElement("strong"); t.textContent = title; box.appendChild(t);
       if (detail) { var d = document.createElement("span"); d.textContent = detail; box.appendChild(d); }
     }
+    function fmt(iso) { return /^\d{4}-\d{2}-\d{2}$/.test(iso || "") ? iso.split("-").reverse().join(".") : ""; }
+    function today() { var d = new Date(); return d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2); }
     try {
       var params = new URLSearchParams(location.search);
       var token = params.get("b");
@@ -275,14 +279,23 @@
         show("checking", "Checking badge status …", "");
         var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
         var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, 10000);
-        fetch(API + encodeURIComponent(token), { cache: "no-store", signal: ctrl ? ctrl.signal : undefined })
-          .then(function (r) { return r.json(); })
-          .then(function (j) {
+        fetch(API + encodeURIComponent(token) + "?key=" + KEY, { cache: "no-store", signal: ctrl ? ctrl.signal : undefined })
+          .then(function (r) {
+            if (r.status === 404) return { notFound: true };
+            if (!r.ok) throw new Error("HTTP " + r.status);
+            return r.json();
+          })
+          .then(function (doc) {
             clearTimeout(timer);
-            var meta = [j.staffId ? "Badge " + j.staffId : "", j["function"] || "", j.validUntil ? "valid until " + j.validUntil : ""].filter(Boolean).join(" · ");
-            if (j.status === "valid") show("valid", "✔ VALID BADGE", meta);
-            else if (j.status === "revoked") show("invalid", "✖ NOT VALID", "This badge has been withdrawn. Please contact us.");
-            else if (j.status === "expired") show("invalid", "✖ NOT VALID", "This badge has expired" + (j.validUntil ? " (" + j.validUntil + ")" : "") + ". Please contact us.");
+            if (doc.notFound) { show("invalid", "✖ NOT VALID", "This badge is not recognised. Please contact us."); return; }
+            var f = doc.fields || {};
+            var v = function (k) { return f[k] && f[k].stringValue ? f[k].stringValue : ""; };
+            var status = v("status"), validUntil = v("validUntil"), staffId = v("staffId"), fn = v("function");
+            var expired = validUntil && validUntil < today();
+            var meta = [staffId ? "Badge " + staffId : "", fn, validUntil ? "valid until " + fmt(validUntil) : ""].filter(Boolean).join(" · ");
+            if (status === "revoked") show("invalid", "✖ NOT VALID", "This badge has been withdrawn. Please contact us.");
+            else if (expired) show("invalid", "✖ NOT VALID", "This badge expired on " + fmt(validUntil) + ". Please contact us.");
+            else if (status === "valid") show("valid", "✔ VALID BADGE", meta);
             else show("invalid", "✖ NOT VALID", "This badge is not recognised. Please contact us.");
           })
           .catch(function () {
