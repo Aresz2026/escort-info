@@ -51,6 +51,14 @@
   .badge-id { display: none; margin-top: 20px; padding: 10px 14px; border: 1px solid var(--line); border-left: 4px solid var(--navy); border-radius: var(--radius); font-size: 15px; background: var(--bg); }
   .badge-id.show { display: inline-block; }
   .badge-id b { letter-spacing: .04em; }
+  .status { display: none; margin-top: 22px; padding: 16px 18px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--bg); }
+  .status.show { display: block; }
+  .status strong { display: block; font-size: 20px; letter-spacing: .04em; }
+  .status span { display: block; margin-top: 4px; font-size: 15px; }
+  .status.valid { background: #E8F5EC; border-color: #9BD3AE; color: #145A2E; }
+  .status.invalid { background: #FDECEA; border-color: #F1A9A1; color: #8A1C12; }
+  .status.unknown { background: #FFF6E0; border-color: #F0CF7A; color: #6B4B00; }
+  .status.checking { color: var(--muted); }
 
   /* At a glance */
   .glance { padding: 28px 0 8px; }
@@ -127,6 +135,7 @@
     <h1>Swiss Medical Escort –<br>Return Operations</h1>
     <p class="lead">The holder of this badge is a qualified medical professional of Rettungsdienste Nordwestschweiz AG. They provide medical care during return operations carried out on behalf of the Swiss State Secretariat for Migration (SEM).</p>
     <div class="badge-id" id="badgeId">Scanned badge: <b id="badgeIdValue"></b></div>
+    <div class="status" id="status" role="status" aria-live="polite"></div>
   </div>
 </div>
 
@@ -247,11 +256,40 @@
 </footer>
 
 <script>
-  // Shows the Staff ID if the QR code links with ?id=ME-0142
+  // Badge status check: the QR code links to ?b=<token>.
+  // The status comes from the repat.info server and never includes names or photos.
   (function () {
+    var API = "https://repat-neu.ai.studio/api/public/badge-status/";
+    var box = document.getElementById("status");
+    function show(kind, title, detail) {
+      box.className = "status show " + kind;
+      box.innerHTML = "";
+      var t = document.createElement("strong"); t.textContent = title; box.appendChild(t);
+      if (detail) { var d = document.createElement("span"); d.textContent = detail; box.appendChild(d); }
+    }
     try {
-      var id = new URLSearchParams(location.search).get("id");
-      if (id && /^[A-Za-z0-9-]{3,20}$/.test(id)) {
+      var params = new URLSearchParams(location.search);
+      var token = params.get("b");
+      var id = params.get("id");
+      if (token && /^[A-Za-z0-9_-]{16,64}$/.test(token)) {
+        show("checking", "Checking badge status …", "");
+        var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+        var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, 10000);
+        fetch(API + encodeURIComponent(token), { cache: "no-store", signal: ctrl ? ctrl.signal : undefined })
+          .then(function (r) { return r.json(); })
+          .then(function (j) {
+            clearTimeout(timer);
+            var meta = [j.staffId ? "Badge " + j.staffId : "", j["function"] || "", j.validUntil ? "valid until " + j.validUntil : ""].filter(Boolean).join(" · ");
+            if (j.status === "valid") show("valid", "✔ VALID BADGE", meta);
+            else if (j.status === "revoked") show("invalid", "✖ NOT VALID", "This badge has been withdrawn. Please contact us.");
+            else if (j.status === "expired") show("invalid", "✖ NOT VALID", "This badge has expired" + (j.validUntil ? " (" + j.validUntil + ")" : "") + ". Please contact us.");
+            else show("invalid", "✖ NOT VALID", "This badge is not recognised. Please contact us.");
+          })
+          .catch(function () {
+            clearTimeout(timer);
+            show("unknown", "Status could not be checked", "Please call +41 61 713 70 66 to verify this badge.");
+          });
+      } else if (id && /^[A-Za-z0-9-]{3,20}$/.test(id)) {
         document.getElementById("badgeIdValue").textContent = id.toUpperCase();
         document.getElementById("badgeId").classList.add("show");
       }
